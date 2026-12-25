@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Проверка актуальности ГОСТ</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div>
+        <p class="eyebrow">Официальный каталог Росстандарта</p>
+        <h1>Проверка актуальности ГОСТ</h1>
+      </div>
+      <a class="source-link" href="https://protect.gost.ru/gost/" target="_blank" rel="noreferrer">
+        Открыть каталог
+      </a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="panel">
+      <label class="label" for="gostInput">Номер ГОСТ</label>
+      <div class="add-row">
+        <input id="gostInput" type="text" autocomplete="off"
+               placeholder="Например: ГОСТ 31937-2024 или сразу несколько через Enter">
+        <button id="addBtn" type="button" class="btn secondary">Добавить</button>
+      </div>
+      <p class="hint">Можно вставить список: каждый номер с новой строки, через запятую или точку с запятой.</p>
+
+      <div class="list-head">
+        <h2>Список для проверки</h2>
+        <button id="clearListBtn" type="button" class="linkish">Очистить список</button>
+      </div>
+      <ul id="gostList" class="chips" aria-live="polite"></ul>
+      <p id="emptyList" class="empty">Пока нет добавленных стандартов.</p>
+
+      <div class="actions">
+        <button id="checkBtn" type="button" class="btn primary" disabled>Проверить</button>
+        <button id="clearResultsBtn" type="button" class="btn ghost">Очистить таблицу</button>
+      </div>
+      <p id="progress" class="progress" hidden></p>
+    </section>
+
+    <section class="panel results-panel">
+      <div class="list-head">
+        <h2>Результаты</h2>
+        <button id="exportBtn" type="button" class="linkish" disabled>Скачать CSV</button>
+      </div>
+      <div id="summary" class="summary" hidden></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>№</th>
+              <th>Номер ГОСТ</th>
+              <th>Статус</th>
+              <th>Актуальность</th>
+              <th>Наименование</th>
+              <th>Замена / примечание</th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody">
+            <tr class="placeholder-row">
+              <td colspan="6">Добавьте стандарты и нажмите «Проверить».</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    Статусы берутся из каталога
+    <a href="https://protect.gost.ru/gost/" target="_blank" rel="noreferrer">protect.gost.ru</a>.
+    Список на
+    <a href="https://www.rst.gov.ru/portal/gost/home/standarts/catalognational" target="_blank" rel="noreferrer">rst.gov.ru</a>
+    иногда содержит новые редакции раньше. Сведения справочные: перед применением сверяйте карточку документа.
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
