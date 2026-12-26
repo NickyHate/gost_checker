@@ -15,6 +15,9 @@ const summaryEl = document.getElementById("summary");
 let items = loadItems();
 let results = [];
 let checking = false;
+let liveApi = false;
+let catalogRows = [];
+let catalogReady = false;
 
 function loadItems() {
   try {
@@ -58,7 +61,7 @@ function addFromInput() {
 function renderList() {
   listEl.innerHTML = "";
   emptyList.hidden = items.length > 0;
-  checkBtn.disabled = items.length === 0 || checking;
+  checkBtn.disabled = items.length === 0 || checking || !catalogReady;
   items.forEach((item, index) => {
     const li = document.createElement("li");
     li.className = "chip";
@@ -153,8 +156,263 @@ function renderResults() {
     .join("");
 }
 
+const CURRENT_STATUSES = new Set(["Действует", "Действует только в РФ"]);
+
+function normalize(text) {
+  return String(text || "")
+    .toUpperCase()
+    .replaceAll("Ё", "Е")
+    .replace(/[–—−]/g, "-")
+    .replaceAll("ГОСТР", "ГОСТ Р")
+    .replaceAll("ГОСТ-", "ГОСТ ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function compact(text) {
+  return normalize(text).replace(/\s+/g, "");
+}
+
+function stripYear(designation) {
+  return normalize(designation).replace(/-\d{2,4}$/, "").trim();
+}
+
+function hasYear(designation) {
+  return /-\d{2,4}$/.test(normalize(designation));
+}
+
+function prefixOf(designation) {
+  const value = normalize(designation);
+  for (const prefix of ["ГОСТ ISO", "ГОСТ IEC", "ГОСТ EN", "ГОСТ Р", "ГОСТ", "ПНСТ"]) {
+    if (value.startsWith(prefix)) return prefix;
+  }
+  return "";
+}
+
+function actualityLabel(status) {
+  if (CURRENT_STATUSES.has(status)) return "Актуален";
+  if (status === "Принят") return "Принят, ещё не введён";
+  if (["Заменен", "Отменен", "Утратил силу в РФ", "Срок действия истек"].includes(status)) {
+    return "Не актуален";
+  }
+  return status;
+}
+
+function matchesQuery(query, designation) {
+  const q = compact(query);
+  const d = compact(designation);
+  if (!q) return false;
+  if (q === d) return true;
+  if (!prefixOf(query) && (d.endsWith(q) || stripYear(designation).endsWith(normalize(query)))) {
+    if (hasYear(query)) return d.endsWith(q);
+    return compact(stripYear(designation)).endsWith(q) || d.endsWith(q);
+  }
+  if (!hasYear(query)) {
+    const qBase = compact(query);
+    const dBase = compact(stripYear(designation));
+    if (qBase === dBase) return true;
+    if (!prefixOf(query) && dBase.endsWith(qBase)) return true;
+  }
+  return false;
+}
+
+function pickMatches(query, rows) {
+  const exact = rows.filter((row) => compact(row.designation) === compact(query));
+  if (exact.length) return exact;
+  const matched = rows.filter((row) => matchesQuery(query, row.designation));
+  if (matched.length) return matched;
+  if (hasYear(query) && prefixOf(query)) return [];
+  return rows.length === 1 ? rows : matched;
+}
+
+function searchCatalog(query) {
+  const needle = compact(hasYear(query) ? stripYear(query) : query);
+  const number = needle.replace(/^(ГОСТISO|ГОСТIEC|ГОСТEN|ГОСТР|ГОСТ|ПНСТ)/, "");
+  return catalogRows.filter((row) => {
+    const hay = compact(row.designation);
+    if (number && hay.includes(number)) return true;
+    return matchesQuery(query, row.designation) || compact(row.designation) === compact(query);
+  });
+}
+
+function seriesNumber(designation) {
+  const match = stripYear(designation).match(/(\d+)\.\d+/);
+  return match ? match[1] : "";
+}
+
+function sameStem(query, designation) {
+  const queryStem = compact(hasYear(query) ? stripYear(query) : query);
+  const designationStem = compact(stripYear(designation));
+  if (!queryStem || !designationStem) return false;
+  if (queryStem === designationStem) return true;
+  return !prefixOf(query) && designationStem.endsWith(queryStem);
+}
+
+function catalogResult(query) {
+  const original = String(query || "").trim();
+  const searchUrl = `https://protect.gost.ru/gost?search=${encodeURIComponent(original)}`;
+  if (!original) {
+    return {
+      query: original,
+      designation: "",
+      status: "Пустой запрос",
+      actuality: "Ошибка",
+      title: "",
+      replacement: "",
+      rfUse: "",
+      url: "",
+      editions: [],
+      error: "Укажите номер ГОСТ",
+    };
+  }
+
+  const matches = pickMatches(original, searchCatalog(original));
+  if (matches.length === 1 || (matches.length && hasYear(original))) {
+    const item = matches[0];
+    return {
+      query: original,
+      designation: item.designation,
+      status: item.status,
+      actuality: actualityLabel(item.status),
+      title: item.title,
+      replacement: "",
+      rfUse: "",
+      url: searchUrl,
+      editions: [],
+      error: "",
+    };
+  }
+  if (matches.length > 1) {
+    const current = matches.filter((row) => CURRENT_STATUSES.has(row.status));
+    const editions = matches.map((row) => ({
+      designation: row.designation,
+      status: row.status,
+      title: row.title,
+      url: searchUrl,
+    }));
+    if (current.length === 1) {
+      const item = current[0];
+      return {
+        query: original,
+        designation: item.designation,
+        status: item.status,
+        actuality: actualityLabel(item.status),
+        title: item.title,
+        replacement: "",
+        rfUse: "",
+        url: searchUrl,
+        editions,
+        error: "",
+        note: "Найдено несколько редакций. Показана действующая.",
+      };
+    }
+    return {
+      query: original,
+      designation: original,
+      status: "Несколько редакций",
+      actuality: "Уточните год",
+      title: "",
+      replacement: "",
+      rfUse: "",
+      url: searchUrl,
+      editions,
+      error: "",
+      note: "Укажите год в обозначении, чтобы выбрать нужную редакцию.",
+    };
+  }
+
+  const relatedQuery = hasYear(original) ? stripYear(original) : original;
+  const relatedRows = searchCatalog(relatedQuery);
+  const same = relatedRows.filter((row) => sameStem(original, row.designation));
+  const series = [];
+  const number = seriesNumber(original);
+  if (number && !same.length) {
+    const requested = compact(hasYear(original) ? stripYear(original) : original);
+    for (const row of catalogRows) {
+      if (seriesNumber(row.designation) !== number) continue;
+      if (compact(stripYear(row.designation)) === requested) continue;
+      series.push(row);
+      if (series.length >= 12) break;
+    }
+  }
+  const notes = [
+    "Этого обозначения нет в открытом каталоге, по которому идёт проверка на GitHub Pages.",
+  ];
+  if (same.length) {
+    notes.push(
+      "Найдены другие редакции: " +
+        same.map((row) => `${row.designation} — ${row.status}`).join("; ") +
+        "."
+    );
+  } else if (series.length) {
+    notes.push(
+      "В той же серии есть другие части: " +
+        series.map((row) => `${row.designation} — ${row.status}`).join("; ") +
+        "."
+    );
+  }
+  return {
+    query: original,
+    designation: original,
+    status: "Не найден",
+    actuality: same.length ? "Есть другая редакция" : "Не найден",
+    title: "",
+    replacement: "",
+    rfUse: "",
+    url: searchUrl,
+    editions: same.map((row) => ({
+      designation: row.designation,
+      status: row.status,
+      title: row.title,
+      url: searchUrl,
+    })),
+    error: "",
+    note: notes.join(" "),
+  };
+}
+
+async function prepareChecker() {
+  try {
+    const health = await fetch("api/health", { cache: "no-store" });
+    liveApi = health.ok;
+  } catch {
+    liveApi = false;
+  }
+  if (liveApi) {
+    catalogReady = true;
+    checkBtn.disabled = items.length === 0 || checking;
+    return;
+  }
+  progressEl.hidden = false;
+  progressEl.textContent = "Загружаю каталог стандартов…";
+  try {
+    const response = await fetch("data/catalog.json");
+    if (!response.ok) throw new Error("catalog");
+    const payload = await response.json();
+    catalogRows = (payload.items || []).map((row) => ({
+      designation: row[0],
+      title: row[1],
+      status: row[2],
+    }));
+    catalogReady = catalogRows.length > 0;
+    const note = document.getElementById("sourceNote");
+    if (note) {
+      note.innerHTML =
+        `Статусы берутся из открытого каталога ФГБУ «Институт стандартизации», снимок от ${payload.updated || "неизвестной даты"}. ` +
+        `В этой выгрузке есть действующие и принятые стандарты. Сведения справочные: перед применением сверяйте карточку на ` +
+        `<a href="https://protect.gost.ru/gost/" target="_blank" rel="noreferrer">protect.gost.ru</a>.`;
+    }
+    progressEl.textContent = `Каталог загружен: ${catalogRows.length} стандартов.`;
+  } catch {
+    catalogReady = false;
+    progressEl.hidden = false;
+    progressEl.textContent = "Не удалось загрузить каталог стандартов.";
+  }
+  checkBtn.disabled = items.length === 0 || checking || !catalogReady;
+}
+
 async function checkAll() {
-  if (!items.length || checking) return;
+  if (!items.length || checking || !catalogReady) return;
   checking = true;
   checkBtn.disabled = true;
   results = [];
@@ -164,8 +422,13 @@ async function checkAll() {
   for (let i = 0; i < items.length; i += 1) {
     const query = items[i];
     progressEl.textContent = `Проверяю ${i + 1} из ${items.length}: ${query}`;
+    if (!liveApi) {
+      results.push(catalogResult(query));
+      renderResults();
+      continue;
+    }
     try {
-      const response = await fetch(`/api/check?q=${encodeURIComponent(query)}`);
+      const response = await fetch(`api/check?q=${encodeURIComponent(query)}`);
       const data = await response.json();
       results.push(data);
     } catch (error) {
@@ -179,7 +442,7 @@ async function checkAll() {
         rfUse: "",
         url: "",
         editions: [],
-        error: "Нет связи с локальным сервером проверки.",
+        error: "Сервер проверки не отвечает. Запустите start.bat и не закрывайте окно gost-checker-server.",
       });
     }
     renderResults();
@@ -187,7 +450,7 @@ async function checkAll() {
 
   progressEl.textContent = `Готово: проверено ${results.length} из ${items.length}.`;
   checking = false;
-  checkBtn.disabled = items.length === 0;
+  checkBtn.disabled = items.length === 0 || !catalogReady;
 }
 
 function exportCsv() {
@@ -244,3 +507,4 @@ exportBtn.addEventListener("click", exportCsv);
 
 renderList();
 renderResults();
+prepareChecker();
